@@ -12,7 +12,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import platform
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -139,6 +141,52 @@ def _explain_usb_error(e: Exception) -> str:
     return f"Cannot open the dongle: {e}"
 
 
+def _bundled_firmware_dir() -> Path | None:
+    roots = [Path(sys._MEIPASS)] if getattr(sys, "_MEIPASS", None) else []
+    roots.append(Path(__file__).resolve().parents[2] / "vendor")
+    for root in roots:
+        d = root / "rtk_firmware"
+        if d.is_dir():
+            return d
+    return None
+
+
+def _use_bundled_firmware() -> None:
+    """Let Bumble find the Realtek firmware shipped with the app."""
+    d = _bundled_firmware_dir()
+    if d and "BUMBLE_RTK_FIRMWARE_DIR" not in os.environ:
+        os.environ["BUMBLE_RTK_FIRMWARE_DIR"] = str(d)
+
+
+def _transport_name(spec: str) -> str:
+    """Bumble only loads Realtek firmware for USB IDs it knows. Many brands
+    (Mercusys, TP-Link, ...) sell Realtek chips under their own IDs, so ask for
+    the Realtek driver for every non-Intel dongle; it checks the chip's version
+    first and does nothing for chips that are not Realtek."""
+    vid = int(spec.split(":")[0], 16)
+    if vid == 0x8087:
+        return f"usb:{spec}"
+    return f"usb:[driver=rtk]{spec}"
+
+
+def _peer_address(address: str, Address):
+    """Build the strap's address with the right type.
+
+    Scans give "AA:BB:../P" (public) or ".../R"; an address typed by hand or saved
+    by an older version has no suffix, and Bumble would then assume "random" -
+    the dongle then waits for a device that never answers. Without a suffix:
+    a random static address has the two top bits set; anything else is treated
+    as public (Polar H10 straps use public addresses)."""
+    a = address.strip().upper()
+    if a.endswith("/P") or a.endswith("/R"):
+        return Address(a[:-2], Address.PUBLIC_DEVICE_ADDRESS if a.endswith("/P")
+                       else Address.RANDOM_DEVICE_ADDRESS)
+    first = int(a.split(":")[0], 16)
+    kind = (Address.RANDOM_DEVICE_ADDRESS if first & 0xC0 == 0xC0
+            else Address.PUBLIC_DEVICE_ADDRESS)
+    return Address(a, kind)
+
+
 def _own_address(spec: str):
     """A fixed random-static address per dongle, so any bond with the strap stays valid."""
     from bumble.hci import Address
@@ -203,8 +251,9 @@ class UsbDongleBackend(Backend):
 
     async def _open_usb(self):
         from bumble.transport import open_transport
+        _use_bundled_firmware()
         try:
-            transport = await open_transport(f"usb:{self.spec}")
+            transport = await open_transport(_transport_name(self.spec))
         except Exception as e:
             text = str(e)
             if "not found" in text.lower():
@@ -268,7 +317,7 @@ class UsbDongleBackend(Backend):
         from bumble.hci import Address
 
         connection = await self.device.connect(
-            Address(address), transport=PhysicalTransport.LE, timeout=timeout)
+            _peer_address(address, Address), transport=PhysicalTransport.LE, timeout=timeout)
         peer = Peer(connection)
         conn = BumbleConnection(self.device, connection, peer)
         connection.on("disconnection", lambda *_: conn.disconnected.set())

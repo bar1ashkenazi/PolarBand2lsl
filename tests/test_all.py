@@ -164,3 +164,13 @@ def test_dongle_setup_files(tmp_path, monkeypatch):
     assert "default_driver = 0" in (folder / "zadig.ini").read_text()
     cfg = (folder / ds.preset_name(0x2C4E, 0x0115)).read_text()
     assert "VID = 0x2C4E" in cfg and "PID = 0x0115" in cfg
+
+
+def test_peer_address_type():
+    from bumble.hci import Address
+    from polar2lsl.backends.usb_dongle import _peer_address, _transport_name
+    assert _peer_address("24:AC:AC:03:61:2F", Address).address_type == Address.PUBLIC_DEVICE_ADDRESS
+    assert _peer_address("24:ac:ac:03:61:2f/P", Address).address_type == Address.PUBLIC_DEVICE_ADDRESS
+    assert _peer_address("C9:09:F1:4C:AA:4D", Address).address_type == Address.RANDOM_DEVICE_ADDRESS
+    assert _transport_name("2c4e:0115") == "usb:[driver=rtk]2c4e:0115"
+    assert _transport_name("8087:0029") == "usb:8087:0029"

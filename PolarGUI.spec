@@ -5,6 +5,8 @@ datas, binaries, hiddenimports = [("icon.ico", ".")], [], []
 import os
 if os.path.isfile("vendor/zadig.exe"):   # one-time dongle driver setup (Windows)
     binaries.append(("vendor/zadig.exe", "."))
+if os.path.isdir("vendor/rtk_firmware"):   # Realtek dongle firmware (many brands use Realtek chips)
+    datas.append(("vendor/rtk_firmware", "rtk_firmware"))
 # bleak's Windows backend lives in the winrt* packages; missing ones are skipped
 for pkg in ("bumble", "bleak", "pylsl", "libusb_package", "usb1", "winrt", "bleak_winrt"):
     try:
