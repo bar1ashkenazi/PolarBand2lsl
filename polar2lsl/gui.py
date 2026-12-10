@@ -208,7 +208,7 @@ class App:
     @staticmethod
     def _needs_driver(a: AdapterChoice | None) -> bool:
         return bool(a and a.id.startswith("usb:") and not a.ready
-                    and dongle_setup.is_windows() and "Zadig" in a.note)
+                    and dongle_setup.is_windows() and ("Zadig" in a.note or "dongle setup" in a.note))
 
     def dongle_wizard(self) -> None:
         a = self._selected_adapter()

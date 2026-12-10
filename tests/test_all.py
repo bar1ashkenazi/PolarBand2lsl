@@ -144,6 +144,29 @@ def test_stop_while_strap_missing():
     assert time.time() - t0 < 6, f"stop took {time.time() - t0:.1f}s"
 
 
+def test_cancelled_request_is_a_disconnect_not_a_crash():
+    """Bumble cancels pending requests when the link drops; the worker must
+    retry, not end silently (seen on real hardware)."""
+    calls = {"n": 0}
+
+    class CancelBackend:
+        async def open(self): pass
+        async def close(self): pass
+        async def connect(self, address, timeout):
+            calls["n"] += 1
+            raise asyncio.CancelledError()
+
+    streamer = PolarStreamer("usb:sim", "C0:00:00:00:00:02", f"PolarTest_{uuid.uuid4().hex[:6]}",
+                             backend_factory=CancelBackend)
+    streamer.start()
+    time.sleep(4)
+    assert streamer.is_running(), "worker thread died on CancelledError"
+    assert calls["n"] >= 2, "did not retry"
+    streamer.stop()
+    streamer.join(10)
+    assert not streamer.is_running()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

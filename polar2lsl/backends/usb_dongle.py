@@ -130,8 +130,10 @@ def _explain_usb_error(e: Exception) -> str:
     text = str(e).upper()
     if platform.system() == "Windows" and ("NOT_SUPPORTED" in text or "ACCESS" in text
                                            or "NOT_FOUND" in text):
-        return ("Windows is still using this dongle. Install the WinUSB driver for it "
-                "with Zadig (see README) - only for the dongle, not the laptop's built-in Bluetooth.")
+        return ("Cannot open the dongle. Either another program has it open (close other "
+                "copies of this app - only one program can use the dongle at a time), or "
+                "Windows is still using it: then do the one-time dongle setup (Zadig) - "
+                "only for the dongle, not the computer's built-in Bluetooth.")
     if "BUSY" in text:
         return "The dongle is in use by another program (maybe another copy of this app)."
     if "ACCESS" in text:

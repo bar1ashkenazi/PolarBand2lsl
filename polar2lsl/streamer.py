@@ -189,7 +189,7 @@ class PolarStreamer:
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(self._main())
-        except Exception as e:
+        except BaseException as e:   # incl. CancelledError: never end silently
             log.exception("Unexpected error")
             self._set(state=State.STOPPED, message=f"Stopped after an unexpected error: {explain(e)}")
         finally:
@@ -230,6 +230,20 @@ class PolarStreamer:
                     await self._quiet(conn.close(), 6)
             except _Stopped:
                 break
+            except asyncio.CancelledError as e:
+                # Bumble cancels pending requests when the link drops. That is a
+                # disconnect, not a request to stop - unless this task itself is
+                # being cancelled.
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
+                msg = "Bluetooth link lost."
+                log.warning("Connection problem: %s", msg)
+                log.debug("details", exc_info=e)
+                self._set(message=msg)
+                if self._stats.last_data is not None and (
+                        time.monotonic() - self._stats.last_data) < self.watchdog_s + 2:
+                    streamed = True
             except Exception as e:
                 msg = explain(e)
                 log.warning("Connection problem: %s", msg)
