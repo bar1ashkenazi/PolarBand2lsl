@@ -2,6 +2,9 @@
 from PyInstaller.utils.hooks import collect_all
 
 datas, binaries, hiddenimports = [("icon.ico", ".")], [], []
+import os
+if os.path.isfile("vendor/zadig.exe"):   # one-time dongle driver setup (Windows)
+    binaries.append(("vendor/zadig.exe", "."))
 # bleak's Windows backend lives in the winrt* packages; missing ones are skipped
 for pkg in ("bumble", "bleak", "pylsl", "libusb_package", "usb1", "winrt", "bleak_winrt"):
     try:

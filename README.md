@@ -18,7 +18,22 @@ What's new:
   not from when Bluetooth happened to deliver it.
 - Status panel: heart rate, battery, samples/s, time since last data, reconnect count.
 
-## Quick start (Windows)
+## Easiest: the ready-made app (Windows, nothing to install)
+
+`PolarGUI.exe` contains Python, all libraries and the dongle setup tool.
+Copy it to any Windows computer and double-click it.
+
+1. Plug in the USB Bluetooth dongle and start `PolarGUI.exe`.
+2. **First time on a computer:** the app opens *One-time dongle setup* by itself
+   (or press **Set up dongle...**). Follow its 5 steps: it opens Zadig already
+   prepared for your dongle. This step needs **administrator rights** once per
+   computer; without them, press *Copy instructions* and send the text to IT.
+3. Put the strap on, press **Scan**, then **Start streaming**.
+
+To make the .exe yourself, run `build_exe.bat` on a Windows computer with Python
+(it downloads Zadig and checks it). The result is in `dist\`.
+
+## Running from source (Windows)
 
 1. Install [Python 3.12+](https://www.python.org/downloads/) (tick *Add python.exe to PATH*).
 2. In this folder, open a terminal and run:

@@ -150,3 +150,17 @@ if __name__ == "__main__":
             print(f"--- {name}")
             fn()
             print("    ok")
+
+
+def test_dongle_setup_files(tmp_path, monkeypatch):
+    from polar2lsl import dongle_setup as ds
+    assert ds.parse_spec("usb:2c4e:0115#1") == (0x2C4E, 0x0115)
+    fake = tmp_path / "zadig.exe"
+    fake.write_bytes(b"MZ")
+    monkeypatch.setattr(ds, "bundled_zadig", lambda: fake)
+    monkeypatch.setattr(ds, "SETUP_DIR", tmp_path / "setup")
+    folder = ds.prepare(0x2C4E, 0x0115, 'Dongle "X"')
+    assert (folder / "zadig.exe").is_file()
+    assert "default_driver = 0" in (folder / "zadig.ini").read_text()
+    cfg = (folder / ds.preset_name(0x2C4E, 0x0115)).read_text()
+    assert "VID = 0x2C4E" in cfg and "PID = 0x0115" in cfg

@@ -18,6 +18,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
+from . import dongle_setup
 from .backends import SYSTEM, AdapterChoice, list_adapters
 from .logs import LOG_DIR, set_debug, setup_logging
 from .streamer import PolarStreamer, State, Status, explain, scan_for_straps
@@ -83,7 +84,10 @@ class App:
         self.refresh_btn = ttk.Button(f, text="Refresh", command=self.refresh_adapters)
         self.refresh_btn.grid(row=0, column=2, **pad)
         self.adapter_note = ttk.Label(f, text="", foreground="#c0392b", wraplength=520)
-        self.adapter_note.grid(row=1, column=0, columnspan=3, sticky="w", padx=6)
+        self.adapter_note.grid(row=1, column=0, columnspan=2, sticky="w", padx=6)
+        self.setup_btn = ttk.Button(f, text="Set up dongle...", command=self.dongle_wizard)
+        self.setup_btn.grid(row=1, column=2, **pad)
+        self.setup_btn.grid_remove()
 
         ttk.Label(f, text="Strap:").grid(row=2, column=0, sticky="w", **pad)
         self.strap_var = tk.StringVar()
@@ -172,13 +176,21 @@ class App:
         self.adapter_box["values"] = [a.display() for a in adapters]
         wanted = (current.id if current else None) or getattr(self, "_saved_adapter", None)
         idx = next((i for i, a in enumerate(adapters) if a.id == wanted), None)
-        if idx is None:   # prefer a ready USB dongle, else the system adapter
-            idx = next((i for i, a in enumerate(adapters) if a.id != SYSTEM and a.ready), 0)
+        if idx is None:   # prefer a ready USB dongle, then one still needing setup, else system
+            idx = next((i for i, a in enumerate(adapters) if a.id != SYSTEM and a.ready),
+                       next((i for i, a in enumerate(adapters) if a.id != SYSTEM), 0))
         self.adapter_box.current(idx)
         self._adapter_changed()
         self.refresh_btn.config(state="normal")
         dongles = [a for a in adapters if a.id != SYSTEM]
         log.info("Found %d USB Bluetooth dongle(s).", len(dongles))
+        callback, self._after_refresh = getattr(self, "_after_refresh", None), None
+        if callback:
+            callback()
+        elif not getattr(self, "_wizard_offered", False) and self._needs_driver(
+                self._selected_adapter()):
+            self._wizard_offered = True   # first start on this computer: offer setup once
+            self.root.after(300, self.dongle_wizard)
 
     def _selected_adapter(self) -> AdapterChoice | None:
         i = self.adapter_box.current()
@@ -187,6 +199,78 @@ class App:
     def _adapter_changed(self) -> None:
         a = self._selected_adapter()
         self.adapter_note.config(text=(a.note if a and not a.ready else ""))
+        if self._needs_driver(a):
+            self.setup_btn.grid()
+        else:
+            self.setup_btn.grid_remove()
+
+    # ---------------------------------------------------------- dongle setup
+    @staticmethod
+    def _needs_driver(a: AdapterChoice | None) -> bool:
+        return bool(a and a.id.startswith("usb:") and not a.ready
+                    and dongle_setup.is_windows() and "Zadig" in a.note)
+
+    def dongle_wizard(self) -> None:
+        a = self._selected_adapter()
+        if not self._needs_driver(a):
+            return
+        if getattr(self, "_wizard", None) and self._wizard.winfo_exists():
+            self._wizard.lift()
+            return
+        vid, pid = dongle_setup.parse_spec(a.id)
+        w = tk.Toplevel(self.root)
+        self._wizard = w
+        w.title("One-time dongle setup")
+        w.transient(self.root)
+        body = ttk.Frame(w, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"Set up: {a.label}", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(body, text=dongle_setup.steps_text(vid, pid), justify="left").pack(
+            anchor="w", pady=(6, 8))
+        result = ttk.Label(body, text="", foreground="#c0392b", wraplength=560)
+        bar = ttk.Frame(body)
+        bar.pack(fill="x")
+
+        def open_zadig():
+            try:
+                folder = dongle_setup.prepare(vid, pid, a.label)
+                dongle_setup.launch(folder)
+                result.config(text=f"Zadig is open. The preset file is in {folder}",
+                              foreground="#1a7f37")
+            except Exception as e:
+                log.error("Dongle setup: %s", e)
+                result.config(text=str(e), foreground="#c0392b")
+
+        def copy_it():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(dongle_setup.it_instructions(vid, pid))
+            result.config(text="Instructions copied - paste them into an email to IT.",
+                          foreground="#1a7f37")
+
+        def check_again():
+            result.config(text="Checking...", foreground="#666666")
+            self._after_refresh = lambda: self._wizard_check(w, a.id, result)
+            self.refresh_adapters()
+
+        ttk.Button(bar, text="Open Zadig", command=open_zadig).pack(side="left", padx=4)
+        ttk.Button(bar, text="Check again", command=check_again).pack(side="left", padx=4)
+        ttk.Button(bar, text="Copy instructions", command=copy_it).pack(side="left", padx=4)
+        ttk.Button(bar, text="Close", command=w.destroy).pack(side="right", padx=4)
+        result.pack(anchor="w", pady=(8, 0))
+
+    def _wizard_check(self, w: tk.Toplevel, adapter_id: str, result: ttk.Label) -> None:
+        a = next((x for x in self.adapters if x.id == adapter_id), None)
+        if not w.winfo_exists():
+            return
+        if a is None:
+            result.config(text="The dongle is not plugged in.", foreground="#c0392b")
+        elif a.ready:
+            log.info("Dongle setup done: %s is ready.", a.label)
+            messagebox.showinfo("Dongle ready", "The dongle is ready. You can Scan and Start now.",
+                                parent=w)
+            w.destroy()
+        else:
+            result.config(text="Not ready yet: " + a.note, foreground="#c0392b")
 
     # ------------------------------------------------------------------ scan
     def scan(self) -> None:

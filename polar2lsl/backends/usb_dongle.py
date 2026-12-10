@@ -39,6 +39,7 @@ KNOWN_VENDORS = {
     0x0CF3: "Qualcomm Atheros",
     0x04CA: "Lite-On",
     0x10D7: "Actions Semi",
+    0x2C4E: "Mercusys",
 }
 
 # Dongles that look like USB serial devices and do not speak HCI.
