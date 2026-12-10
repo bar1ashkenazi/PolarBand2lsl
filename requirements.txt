@@ -1,0 +1,3 @@
+pylsl>=1.16
+bleak>=0.22
+bumble>=0.0.200
