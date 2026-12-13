@@ -11,11 +11,11 @@ permissions:
   contents: read
 
 env:
-  LIBWDI_COMMIT: 9b23b82a2dd1cbffc16d46c212f92c6bf8c0c602   # v1.5.1
+  LIBWDI_COMMIT: 30df0c0e051b0132c4b9ebed8c054bc8eb3aaaec   # July 2025: v1.5.1 plus a signing crash fix and DLL hardening
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022   # libwdi needs the Visual Studio 2022 (v143) tools
     steps:
       - uses: actions/checkout@v4
 
@@ -50,10 +50,16 @@ jobs:
         shell: cmd
         working-directory: libwdi-src
         run: |
-          msbuild libwdi.sln /m /p:Configuration=Release,Platform=Win32,BuildMacros="WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\"" || exit /b 1
-          mkdir ..\vendor
+          msbuild libwdi.sln /m /p:Configuration=Release,Platform=Win32,BuildMacros="WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\"" /flp:errorsonly;logfile=errors.txt || exit /b 1
+          if not exist ..\vendor mkdir ..\vendor
           copy Win32\Release\examples\wdi-simple.exe ..\vendor\ || exit /b 1
           ..\vendor\wdi-simple.exe --help
+
+      - name: Show compile errors on the run page
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path libwdi-src/errors.txt) { Get-Content libwdi-src/errors.txt | Select-Object -Unique -First 8 | ForEach-Object { "::error::$_" } }
 
       - uses: actions/setup-python@v5
         with:
