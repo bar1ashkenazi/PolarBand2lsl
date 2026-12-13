@@ -1,5 +1,5 @@
 # Builds the Windows app, including the dongle setup tool (wdi-simple, from libwdi's source).
-# Result: the "PolarGUI-windows" download on the run's page.
+# Result: the "PolarLive-windows" download on the run's page.
 name: Build Windows app
 
 on:
@@ -79,7 +79,12 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PolarGUI-windows
+          name: PolarLive-windows
+          path: dist/PolarLive-*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: developer-tools
           path: |
-            dist/*.exe
+            dist/Polar2LSL.exe
             vendor/wdi-simple.exe

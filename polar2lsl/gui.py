@@ -23,7 +23,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import dongle_setup
+from . import APP_NAME, dongle_setup
 from .backends import UnsupportedDongleError, make_backend
 from .dongles import Dongle, DongleState, DongleTracker, list_dongles
 from .logs import setup_logging
@@ -85,7 +85,7 @@ class App:
         self.closing = False
         self.step = 0
 
-        root.title("Polar H10 to LSL")
+        root.title(f"{APP_NAME} - Polar H10 to LSL")
         root.geometry("620x560")
         root.minsize(560, 520)
         self._build()
@@ -507,7 +507,7 @@ class App:
             self.streamer.stop()
 
     def copy_report(self) -> None:
-        lines = [f"Polar H10 to LSL report, {time.strftime('%Y-%m-%d %H:%M')}",
+        lines = [f"{APP_NAME} report, {time.strftime('%Y-%m-%d %H:%M')}",
                  f"{platform.platform()}, Python {platform.python_version()}",
                  f"Screen {self.step + 1}: {self.head.cget('text')} | {self.detail.cget('text')}",
                  f"Dongle: {self.dongle}", f"Not confirmed: {self.tracker.unconfirmed}",

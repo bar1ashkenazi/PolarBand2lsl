@@ -23,5 +23,7 @@ def program(script, name, console):
                icon="icon.ico", upx=False)
 
 
-gui = program("PolarGUI.py", "PolarGUI", console=False)
+import re
+version = re.search(r'__version__ = "(.+?)"', open("polar2lsl/__init__.py", encoding="utf-8").read())[1]
+gui = program("PolarGUI.py", f"PolarLive-{version}", console=False)
 cli = program("Polar2LSL.py", "Polar2LSL", console=True)

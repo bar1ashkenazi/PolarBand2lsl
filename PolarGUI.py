@@ -1,4 +1,4 @@
-"""Graphical version. Run `python PolarGUI.py` (or PolarGUI.exe)."""
+"""Graphical version. Run `python PolarGUI.py` (or the PolarLive .exe)."""
 from polar2lsl.gui import main
 
 if __name__ == "__main__":
