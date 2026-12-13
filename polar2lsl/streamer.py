@@ -12,6 +12,7 @@ Every Bluetooth step has a time limit, so nothing can wait forever.
 from __future__ import annotations
 
 import asyncio
+import collections
 import enum
 import logging
 import threading
@@ -20,7 +21,8 @@ from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from . import protocol as P
-from .backends import AdapterError, Backend, Connection, FoundDevice, make_backend
+from .backends import (AdapterError, Backend, Connection, FoundDevice, NoDongleError,
+                       make_backend)
 
 log = logging.getLogger("polar2lsl")
 
@@ -28,6 +30,7 @@ CONNECT_TIMEOUT_S = 20
 STEP_TIMEOUT_S = 10
 WATCHDOG_S = 5.0          # no ECG data for this long -> treat as disconnected
 MAX_RETRY_DELAY_S = 10
+TRACE_S = 5                # seconds of ECG kept for the live picture
 
 
 class _Stopped(Exception):
@@ -55,6 +58,7 @@ class Status:
     lost_samples: int = 0
     reconnects: int = 0
     attempt: int = 0
+    no_dongle: bool = False   # the dongle was unplugged; waiting for it to come back
 
 
 @dataclass
@@ -127,7 +131,7 @@ class PolarStreamer:
         address: str,
         stream_name: str = "PolarBand",
         on_status: Callable[[Status], None] | None = None,
-        backend_factory: Callable[[], Backend] | None = None,
+        backend_factory: Callable[[str], Backend] | None = None,
         outlet=None,
         watchdog_s: float = WATCHDOG_S,
     ) -> None:
@@ -135,7 +139,7 @@ class PolarStreamer:
         self.address = address
         self.stream_name = stream_name
         self._on_status = on_status or (lambda s: None)
-        self._backend_factory = backend_factory or (lambda: make_backend(adapter_id))
+        self._backend_factory = backend_factory or make_backend
         self._outlet = outlet
         self.watchdog_s = watchdog_s
 
@@ -146,6 +150,8 @@ class PolarStreamer:
         self._stats = _Stats()
         self._ts = P.Timestamper()
         self._warned_frame = False
+        self._trace: collections.deque[int] = collections.deque(
+            maxlen=TRACE_S * P.ECG_SAMPLING_FREQ)
 
     # ---- public API (call from any thread) ---------------------------------
     def start(self) -> None:
@@ -162,6 +168,10 @@ class PolarStreamer:
                 loop.call_soon_threadsafe(ev.set)
             except RuntimeError:
                 pass
+
+    def recent_ecg(self) -> list[int]:
+        """The last few seconds of ECG (microvolts), for drawing."""
+        return list(self._trace)
 
     def is_running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
@@ -216,12 +226,13 @@ class PolarStreamer:
             self._set(state=State.RECONNECTING if ever_streamed else State.CONNECTING,
                       attempt=failures + 1,
                       message=f"Connecting to {self.address}{attempt_msg}...")
-            log.info("Connecting to %s via %s%s", self.address, self.adapter_id, attempt_msg)
-            streamed = False
+            streamed = no_dongle = False
             backend: Backend | None = None
             try:
-                backend = self._backend_factory()
+                log.info("Connecting to %s via %s%s", self.address, self.adapter_id, attempt_msg)
+                backend = self._backend_factory(self.adapter_id)
                 await self._until_stopped(backend.open(), STEP_TIMEOUT_S + 10)
+                self._set(no_dongle=False)
                 conn = await self._until_stopped(
                     backend.connect(self.address, CONNECT_TIMEOUT_S), CONNECT_TIMEOUT_S + 10)
                 try:
@@ -244,6 +255,11 @@ class PolarStreamer:
                 if self._stats.last_data is not None and (
                         time.monotonic() - self._stats.last_data) < self.watchdog_s + 2:
                     streamed = True
+            except NoDongleError as e:
+                no_dongle = True
+                if not self.status.no_dongle:
+                    log.warning("%s", e)
+                self._set(message=str(e), no_dongle=True)
             except Exception as e:
                 msg = explain(e)
                 log.warning("Connection problem: %s", msg)
@@ -261,12 +277,17 @@ class PolarStreamer:
                 self.status.reconnects += 1
                 delay = 1
                 msg = f"Disconnected ({self.status.message}). Reconnecting in {delay} s..."
+            elif no_dongle:
+                failures = 0      # reconnect at once when it is plugged back in
+                delay = 1
+                msg = self.status.message
             else:
                 failures += 1
                 delay = min(2 * failures, MAX_RETRY_DELAY_S)
                 msg = f"{self.status.message} Retrying in {delay} s..."
             self._set(state=State.RECONNECTING if ever_streamed else State.CONNECTING, message=msg)
-            log.info("Retrying in %d s", delay)
+            if not no_dongle:
+                log.info("Retrying in %d s", delay)
             try:
                 await asyncio.wait_for(self._stop.wait(), delay)
             except asyncio.TimeoutError:
@@ -393,7 +414,24 @@ class PolarStreamer:
         stamps = self._ts.stamp(frame.sensor_time_ns, len(frame.samples), local_clock())
         for value, ts in zip(frame.samples, stamps):
             self._outlet.push_sample([float(value)], ts)
+        self._trace.extend(frame.samples)
         self._stats.add(len(frame.samples))
+
+
+def check_dongle(adapter_id: str, backend: Backend | None = None) -> None:
+    """Blocking helper: really open the dongle and switch it on. Raises if it cannot be used."""
+
+    async def run():
+        b = backend or make_backend(adapter_id)
+        try:
+            await asyncio.wait_for(b.open(), 25)
+        finally:
+            try:
+                await asyncio.wait_for(b.close(), 6)
+            except BaseException:
+                pass
+
+    asyncio.run(run())
 
 
 def scan_for_straps(adapter_id: str, timeout: float = 8.0,

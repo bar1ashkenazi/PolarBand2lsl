@@ -19,6 +19,7 @@ from bumble.link import LocalLink
 from bumble.transport.common import AsyncPipeSink
 
 from polar2lsl import protocol as P
+from polar2lsl.backends import NoDongleError
 from polar2lsl.backends.usb_dongle import UsbDongleBackend
 
 H10_ADDRESS = "C9:09:F1:4C:AA:4D"
@@ -121,6 +122,7 @@ class SimWorld:
         self.h10: FakeH10 | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
         self.opens = 0
+        self.unplugged = False
 
     async def _ensure(self) -> None:
         if self.link is None:
@@ -131,6 +133,8 @@ class SimWorld:
 
     async def hci_factory(self):
         await self._ensure()
+        if self.unplugged:
+            raise NoDongleError("The dongle is not plugged in.")
         self.opens += 1
         controller = Controller(f"Dongle{self.opens}", link=self.link)
 
@@ -142,12 +146,20 @@ class SimWorld:
 
         return controller, AsyncPipeSink(controller), close
 
-    def backend(self) -> UsbDongleBackend:
-        return UsbDongleBackend("sim:0000", hci_factory=self.hci_factory)
+    def backend(self, adapter_id: str = "usb:0000:0000") -> UsbDongleBackend:
+        return UsbDongleBackend(adapter_id[4:], hci_factory=self.hci_factory)
 
     # thread-safe controls for the test
     def drop_link(self) -> None:
         asyncio.run_coroutine_threadsafe(self.h10.drop_link(), self.loop).result(5)
+
+    def unplug(self) -> None:
+        """Pull the dongle out: the link dies and the dongle cannot be opened."""
+        self.unplugged = True
+        self.drop_link()
+
+    def plug_in(self) -> None:
+        self.unplugged = False
 
     def set_silent(self, silent: bool) -> None:
         self.loop.call_soon_threadsafe(setattr, self.h10, "silent", silent)

@@ -4,8 +4,7 @@ Bluetooth) through Google's Bumble library.
 
 Works with any dongle that speaks standard Bluetooth HCI over USB (most do:
 CSR, Realtek, Broadcom, Intel, Nordic with HCI firmware, ...).
-On Windows the dongle first needs the WinUSB driver (one-time, with Zadig);
-see README.md.
+On Windows the dongle first needs the WinUSB driver (one-time, see dongle_setup.py).
 """
 from __future__ import annotations
 
@@ -15,11 +14,11 @@ import logging
 import os
 import platform
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from .base import AdapterError, Backend, Connection, FoundDevice
+from .base import (AdapterError, Backend, Connection, FoundDevice, NoDongleError,
+                   UnsupportedDongleError)
 
 log = logging.getLogger(__name__)
 
@@ -44,20 +43,7 @@ KNOWN_VENDORS = {
     0x2C4E: "Mercusys",
 }
 
-# Dongles that look like USB serial devices and do not speak HCI.
-NON_HCI_DONGLES = {
-    (0x2458, 0x0001): "Silicon Labs BLED112 (BGAPI) - not an HCI dongle, not supported yet",
-}
-
 KEYS_FILE = Path.home() / "Polar2LSL" / "bluetooth_keys.json"
-
-
-@dataclass
-class UsbAdapter:
-    spec: str          # e.g. "0a12:0001" or "0a12:0001#1"
-    label: str
-    ready: bool
-    note: str = ""
 
 
 def _libusb():
@@ -84,56 +70,12 @@ def _is_bt_hci(device) -> bool:
     return False
 
 
-def list_usb_adapters() -> list[UsbAdapter]:
-    """Find Bluetooth dongles on USB and check whether we can open them."""
-    try:
-        usb1 = _libusb()
-    except Exception as e:
-        log.warning("USB support unavailable: %r", e)
-        return []
-
-    result: list[UsbAdapter] = []
-    seen: dict[tuple[int, int], int] = {}
-    with usb1.USBContext() as ctx:
-        for dev in ctx.getDeviceIterator(skip_on_error=True):
-            vid, pid = dev.getVendorID(), dev.getProductID()
-            if (vid, pid) in NON_HCI_DONGLES:
-                result.append(UsbAdapter(f"{vid:04x}:{pid:04x}", f"USB dongle {vid:04x}:{pid:04x}",
-                                         False, NON_HCI_DONGLES[(vid, pid)]))
-                continue
-            if not _is_bt_hci(dev):
-                continue
-            index = seen.get((vid, pid), 0)
-            seen[(vid, pid)] = index + 1
-            spec = f"{vid:04x}:{pid:04x}" + (f"#{index}" if index else "")
-
-            product = None
-            ready, note = True, ""
-            try:
-                handle = dev.open()
-                try:
-                    product = handle.getProduct()
-                except Exception:
-                    pass
-                handle.close()
-            except usb1.USBError as e:
-                ready = False
-                note = _explain_usb_error(e)
-
-            vendor = KNOWN_VENDORS.get(vid, "Unknown vendor")
-            name = product or vendor
-            result.append(UsbAdapter(spec, f"USB dongle: {name} [{vid:04x}:{pid:04x}]", ready, note))
-    return result
-
-
 def _explain_usb_error(e: Exception) -> str:
     text = str(e).upper()
     if platform.system() == "Windows" and ("NOT_SUPPORTED" in text or "ACCESS" in text
                                            or "NOT_FOUND" in text):
-        return ("Cannot open the dongle. Either another program has it open (close other "
-                "copies of this app - only one program can use the dongle at a time), or "
-                "Windows is still using it: then do the one-time dongle setup (Zadig) - "
-                "only for the dongle, not the computer's built-in Bluetooth.")
+        return ("The dongle cannot be opened. Close other copies of this app, then unplug "
+                "the dongle and plug it back in.")
     if "BUSY" in text:
         return "The dongle is in use by another program (maybe another copy of this app)."
     if "ACCESS" in text:
@@ -254,14 +196,22 @@ class UsbDongleBackend(Backend):
     async def _open_usb(self):
         from bumble.transport import open_transport
         _use_bundled_firmware()
-        try:
-            transport = await open_transport(_transport_name(self.spec))
-        except Exception as e:
-            text = str(e)
-            if "not found" in text.lower():
-                raise AdapterError(f"USB dongle {self.spec} not found. Is it plugged in?") from e
-            raise AdapterError(_explain_usb_error(e)) from e
-        return transport.source, transport.sink, transport.close
+        # The computer may hold several devices with the same id (two dongles of one
+        # model): take the first that opens, unless one was asked for with "#n".
+        specs = [self.spec] if "#" in self.spec else [self.spec] + [f"{self.spec}#{i}" for i in (1, 2, 3)]
+        error: Exception | None = None
+        for spec in specs:
+            try:
+                transport = await open_transport(_transport_name(spec))
+                return transport.source, transport.sink, transport.close
+            except Exception as e:
+                log.debug("open %s: %r", spec, e)
+                if "not found" in str(e).lower() and "LIBUSB" not in str(e).upper():
+                    if error is None:
+                        raise NoDongleError("The dongle is not plugged in.") from e
+                    break   # no further devices with this id
+                error = error or e
+        raise AdapterError(_explain_usb_error(error)) from error
 
     async def open(self) -> None:
         from bumble.device import Device
@@ -280,6 +230,26 @@ class UsbDongleBackend(Backend):
         except asyncio.TimeoutError as e:
             raise AdapterError("The USB dongle did not respond when switched on. "
                                "Unplug it, plug it back in and try again.") from e
+        self._check_supported()
+
+    def _check_supported(self) -> None:
+        """Say clearly when a dongle cannot work, instead of scans finding nothing."""
+        from bumble import hci
+        from bumble.drivers import rtk
+
+        host = self.device.host
+        if not host.supports_command(hci.HCI_LE_SET_SCAN_ENABLE_COMMAND):
+            raise UnsupportedDongleError(
+                "This dongle is too old: it does not support Bluetooth Low Energy.")
+        v = host.local_version
+        info = v and rtk.Driver.find_driver_info(v.hci_version, v.hci_subversion, v.lmp_subversion)
+        # A Realtek chip still reporting its factory version runs without firmware.
+        if info and (info.rom == rtk.RTK_ROM_LMP_8723A
+                     or not rtk.Driver.find_binary_path(info.fw_name)
+                     or (info.config_needed
+                         and not rtk.Driver.find_binary_path(info.config_name))):
+            raise UnsupportedDongleError(
+                f"This dongle's chip is not supported (needs {info.fw_name}).")
 
     async def close(self) -> None:
         if self._closer is not None:

@@ -3,8 +3,8 @@ from PyInstaller.utils.hooks import collect_all
 
 datas, binaries, hiddenimports = [("icon.ico", ".")], [], []
 import os
-if os.path.isfile("vendor/zadig.exe"):   # one-time dongle driver setup (Windows)
-    binaries.append(("vendor/zadig.exe", "."))
+if os.path.isfile("vendor/wdi-simple.exe"):   # one-time dongle setup (Windows)
+    binaries.append(("vendor/wdi-simple.exe", "."))
 if os.path.isdir("vendor/rtk_firmware"):   # Realtek dongle firmware (many brands use Realtek chips)
     datas.append(("vendor/rtk_firmware", "rtk_firmware"))
 # bleak's Windows backend lives in the winrt* packages; missing ones are skipped

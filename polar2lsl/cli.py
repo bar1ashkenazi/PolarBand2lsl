@@ -25,8 +25,9 @@ log = logging.getLogger("polar2lsl")
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="Polar2LSL", description="Stream Polar H10 ECG to LSL.")
     p.add_argument("--list-adapters", action="store_true", help="show Bluetooth adapters and exit")
-    p.add_argument("--adapter", default=SYSTEM,
-                   help="'system' (default) or a USB dongle id like usb:0a12:0001 (see --list-adapters)")
+    p.add_argument("--adapter",
+                   help="a USB dongle id like usb:0a12:0001 (default: the dongle that is plugged in), "
+                        "or 'system' for the computer's own Bluetooth (never used unless asked for)")
     p.add_argument("--scan", action="store_true", help="look for Polar straps and exit")
     p.add_argument("-a", "--address", help="strap address (from --scan); default: nearest Polar H10")
     p.add_argument("-s", "--stream-name", default="PolarBand", help="LSL stream name")
@@ -41,6 +42,14 @@ def main(argv: list[str] | None = None) -> int:
         for a in list_adapters():
             print(f"  {a.id:24s} {a.label}" + ("" if a.ready else f"\n  {'':24s} NOT READY: {a.note}"))
         return 0
+
+    if not args.adapter:
+        ready = [a for a in list_adapters() if a.id != SYSTEM and a.ready]
+        if not ready:
+            log.error("No USB dongle is ready. Plug one in, and set it up once in the app's window.")
+            return 1
+        args.adapter = ready[0].id
+        log.info("Using %s", ready[0].label)
 
     if args.scan or not args.address:
         log.info("Scanning for Polar straps with '%s' (8 s)...", args.adapter)

@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .base import AdapterError, Backend, Connection, FoundDevice
+from .base import (AdapterError, Backend, Connection, FoundDevice, NoDongleError,
+                   UnsupportedDongleError)
 
 SYSTEM = "system"
 
@@ -27,10 +28,16 @@ class AdapterChoice:
 
 
 def list_adapters() -> list[AdapterChoice]:
-    choices = [AdapterChoice(SYSTEM, "Computer's built-in Bluetooth")]
-    from .usb_dongle import list_usb_adapters
-    for a in list_usb_adapters():
-        choices.append(AdapterChoice(f"usb:{a.spec}", a.label, a.ready, a.note))
+    """For the command line. The app's window only ever uses dongles."""
+    from ..dongles import DongleState, list_dongles
+    choices = []
+    for d in list_dongles():
+        if d.builtin:
+            continue
+        ready = d.state is DongleState.READY
+        choices.append(AdapterChoice(d.adapter_id, d.label(), ready,
+                                     "" if ready else "needs the one-time setup: open the app"))
+    choices.append(AdapterChoice(SYSTEM, "Computer's built-in Bluetooth"))
     return choices
 
 
@@ -45,4 +52,5 @@ def make_backend(adapter_id: str) -> Backend:
 
 
 __all__ = ["AdapterChoice", "AdapterError", "Backend", "Connection", "FoundDevice",
+           "NoDongleError", "UnsupportedDongleError",
            "SYSTEM", "list_adapters", "make_backend"]

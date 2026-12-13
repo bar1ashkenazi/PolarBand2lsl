@@ -55,3 +55,11 @@ class Backend:
 
 class AdapterError(Exception):
     """A problem with the adapter itself, with a message meant for the user."""
+
+
+class NoDongleError(AdapterError):
+    """No usable dongle is plugged in right now. Worth retrying: one may appear."""
+
+
+class UnsupportedDongleError(AdapterError):
+    """This dongle's chip cannot be used by the app. Retrying will not help."""

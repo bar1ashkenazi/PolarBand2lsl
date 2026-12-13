@@ -1,5 +1,5 @@
 """
-Run with:  python -m pytest tests -v      (or: python tests/test_all.py)
+Run with:  python -m pytest tests -v
 
 No hardware needed: uses a simulated H10 and a simulated dongle.
 """
@@ -157,7 +157,7 @@ def test_cancelled_request_is_a_disconnect_not_a_crash():
             raise asyncio.CancelledError()
 
     streamer = PolarStreamer("usb:sim", "C0:00:00:00:00:02", f"PolarTest_{uuid.uuid4().hex[:6]}",
-                             backend_factory=CancelBackend)
+                             backend_factory=lambda _id: CancelBackend())
     streamer.start()
     time.sleep(4)
     assert streamer.is_running(), "worker thread died on CancelledError"
@@ -165,28 +165,6 @@ def test_cancelled_request_is_a_disconnect_not_a_crash():
     streamer.stop()
     streamer.join(10)
     assert not streamer.is_running()
-
-
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            print(f"--- {name}")
-            fn()
-            print("    ok")
-
-
-def test_dongle_setup_files(tmp_path, monkeypatch):
-    from polar2lsl import dongle_setup as ds
-    assert ds.parse_spec("usb:2c4e:0115#1") == (0x2C4E, 0x0115)
-    fake = tmp_path / "zadig.exe"
-    fake.write_bytes(b"MZ")
-    monkeypatch.setattr(ds, "bundled_zadig", lambda: fake)
-    monkeypatch.setattr(ds, "SETUP_DIR", tmp_path / "setup")
-    folder = ds.prepare(0x2C4E, 0x0115, 'Dongle "X"')
-    assert (folder / "zadig.exe").is_file()
-    assert "default_driver = 0" in (folder / "zadig.ini").read_text()
-    cfg = (folder / ds.preset_name(0x2C4E, 0x0115)).read_text()
-    assert "VID = 0x2C4E" in cfg and "PID = 0x0115" in cfg
 
 
 def test_peer_address_type():
