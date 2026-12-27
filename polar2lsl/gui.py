@@ -11,47 +11,44 @@ queue, so it never freezes. Only one thing uses the dongle at a time (self.job).
 """
 from __future__ import annotations
 
-import collections
-import json
 import logging
+import os
 import platform
 import queue
+import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
-from . import APP_NAME, dongle_setup
+from . import APP_NAME, baseline, dongle_setup, settings
 from .backends import UnsupportedDongleError, make_backend
 from .dongles import Dongle, DongleState, DongleTracker, list_dongles
-from .logs import setup_logging
-from .streamer import PolarStreamer, State, Status, check_dongle, explain, scan_for_straps
+from .logs import day_file, setup_logging
+from .streamer import (PolarStreamer, State, Status, check_dongle, default_stream_name, explain,
+                       scan_for_straps)
 
 log = logging.getLogger("polar2lsl")
-SETTINGS = Path.home() / "Polar2LSL" / "settings.json"
 
 GREEN, AMBER, RED, GREY = "#1a7f37", "#9a6700", "#b42318", "#57606a"
 WATCH_EVERY_S = 1.0
 RECHECK_AFTER_S = 5.0
-
-
-class _ReportHandler(logging.Handler):
-    """Keeps the latest log lines for "Copy report"."""
-
-    def __init__(self) -> None:
-        super().__init__(logging.INFO)
-        self.lines: collections.deque[str] = collections.deque(maxlen=300)
-        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.lines.append(self.format(record))
+SCAN_S = 8.0
 
 
 def strap_id(name: str) -> str:
     """'Polar H10 ABCD1234' -> 'ABCD1234', the ID printed on the strap."""
     return name.split()[-1] if name.split() else name
+
+
+def open_path(path: Path) -> None:
+    """Open a file or folder in the computer's usual program (Notepad, Explorer...)."""
+    if sys.platform == "win32":
+        os.startfile(path)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
 
 
 class App:
@@ -63,11 +60,13 @@ class App:
         self._setup = setup
 
         self.q: queue.Queue = queue.Queue()
-        self.report = _ReportHandler()
-        setup_logging(debug=False)
-        logging.getLogger().addHandler(self.report)
-
-        self.settings = self._load_settings()
+        self.settings = settings.load()
+        # Before 2.0's strap-based names every stream was saved as "PolarBand".
+        old_default = "log_folder" not in self.settings and self.settings.get("stream_name") == "PolarBand"
+        self.custom_name = "" if old_default else str(self.settings.get("stream_name") or "")
+        logfile = setup_logging(debug=False)
+        self.log_folder = logfile.parent if logfile else settings.log_folder(self.settings)
+        log.info("%s started on %s, Python %s", APP_NAME, platform.platform(), platform.python_version())
         self.tracker = DongleTracker(set(self.settings.get("dongles_set_up", [])))
         self.dongle: Dongle | None = None
         self.list_error = ""
@@ -82,44 +81,49 @@ class App:
         self.strap = None
         self.scan_note = "Press Scan while wearing the strap."
         self.streamer: PolarStreamer | None = None
+        self.stopping = False
+        self.baseline: baseline.Baseline | None = None
+        self.baseline_text = "Shows how long the strap was connected and disconnected."
+        self.busy = ("", 0.0)                  # what the activity bar shows, and since when
         self.closing = False
         self.step = 0
 
         root.title(f"{APP_NAME} - Polar H10 to LSL")
-        root.geometry("620x560")
-        root.minsize(560, 520)
+        root.geometry("620x640")
+        root.minsize(560, 600)
         self._build()
+        self._save_settings()                  # so the file exists, with log_folder in it
         self.show(0)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         threading.Thread(target=self._watch, daemon=True).start()
         root.after(100, self._poll)
 
     # -------------------------------------------------------------- settings
-    @staticmethod
-    def _load_settings() -> dict:
-        try:
-            s = json.loads(SETTINGS.read_text())
-            return s if isinstance(s, dict) else {}
-        except Exception:
-            return {}
-
     def _save_settings(self) -> None:
-        self.settings = {"stream_name": self.name_var.get().strip() or "PolarBand",
-                         "dongles_set_up": sorted(self.tracker.known_models)}
-        try:
-            SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-            SETTINGS.write_text(json.dumps(self.settings))
-        except OSError as e:
-            log.warning("Could not save settings: %s", e)
+        self.settings = settings.save(stream_name=self.custom_name,      # "" = named after the strap
+                                      dongles_set_up=sorted(self.tracker.known_models))
+
+    def _keep_typed_name(self) -> None:
+        """Remember the stream name only if the user changed it from the strap's own."""
+        if self.strap:
+            typed = self.name_var.get().strip()
+            self.custom_name = "" if typed == default_stream_name(self.strap.name) else typed
 
     # ---------------------------------------------------------------- layout
     def _build(self) -> None:
+        menu = tk.Menu(self.root)
+        self.logs_menu = tk.Menu(menu, tearoff=0)
+        self.logs_menu.add_command(label="Open today's log", command=self.open_today)
+        self.logs_menu.add_command(label="Open logs folder", command=self.open_folder)
+        self.logs_menu.add_separator()
+        self.logs_menu.add_command(label="Change logs folder...", command=self.change_folder)
+        menu.add_cascade(label="Logs", menu=self.logs_menu)
+        self.root.config(menu=menu)
         self.steps_lbl = tk.Label(self.root, font=("Segoe UI", 11), fg=GREY, anchor="w")
         self.steps_lbl.pack(fill="x", padx=20, pady=(14, 0))
         ttk.Separator(self.root).pack(fill="x", padx=20, pady=8)
         nav = ttk.Frame(self.root)
         nav.pack(side="bottom", fill="x", padx=20, pady=14)
-        ttk.Button(nav, text="Copy report", command=self.copy_report).pack(side="left")
         self.next_btn = ttk.Button(nav, text="Next", command=lambda: self.show(self.step + 1))
         self.next_btn.pack(side="right")
         self.back_btn = ttk.Button(nav, text="Back", command=lambda: self.show(self.step - 1))
@@ -132,7 +136,13 @@ class App:
         self.head.pack(fill="x")
         self.detail = tk.Label(body, font=("Segoe UI", 11), anchor="w", justify="left",
                                wraplength=560, fg="#24292f")
-        self.detail.pack(fill="x", pady=(4, 14))
+        self.detail.pack(fill="x", pady=(4, 6))
+        # Moves whenever the app is working on something. The space is always reserved.
+        activity = ttk.Frame(body, height=24)
+        activity.pack(fill="x", pady=(0, 8))
+        activity.pack_propagate(False)
+        self.bar = ttk.Progressbar(activity, mode="indeterminate", length=300)
+        self.elapsed = tk.Label(activity, font=("Segoe UI", 10), fg=GREY)
         self.pages = [ttk.Frame(body) for _ in range(3)]
 
         p = self.pages[0]
@@ -153,8 +163,8 @@ class App:
         self.start_btn.pack(side="left")
         self.stop_btn = ttk.Button(row, text="Stop", command=self.stop)
         self.stop_btn.pack(side="left", padx=8)
-        self.name_var = tk.StringVar(value=self.settings.get("stream_name") or "PolarBand")
-        self.name_entry = ttk.Entry(row, textvariable=self.name_var, width=18)
+        self.name_var = tk.StringVar(value=self.custom_name)
+        self.name_entry = ttk.Entry(row, textvariable=self.name_var, width=22)
         self.name_entry.pack(side="right")
         ttk.Label(row, text="LSL stream name:").pack(side="right", padx=6)
         self.canvas = tk.Canvas(p, height=170, bg="white", highlightthickness=1,
@@ -162,6 +172,12 @@ class App:
         self.canvas.pack(fill="both", expand=True, pady=12)
         self.numbers = tk.Label(p, font=("Segoe UI", 11), anchor="w", justify="left")
         self.numbers.pack(fill="x")
+        row = ttk.Frame(p)
+        row.pack(fill="x", pady=(12, 0))
+        self.baseline_btn = ttk.Button(row, text="Start baseline", command=self.toggle_baseline)
+        self.baseline_btn.pack(side="left", anchor="n")
+        self.baseline_lbl = tk.Label(row, font=("Segoe UI", 11), anchor="w", justify="left")
+        self.baseline_lbl.pack(side="left", padx=12)
 
     def show(self, step: int) -> None:
         for p in self.pages:
@@ -175,6 +191,50 @@ class App:
     # ------------------------------------------------------- what to display
     def streaming(self) -> bool:
         return self.streamer is not None
+
+    def receiving(self) -> bool:
+        s = self.streamer.status if self.streamer else None
+        return bool(s and s.state is State.STREAMING and self.streamer.recent_ecg()
+                    and s.seconds_since_data is not None)
+
+    def _busy_with(self) -> str:
+        """What the app is working on now, or "" when it waits for the user."""
+        if self.job == "check" and self.check_error:
+            return ""                          # quiet re-check; the screen shows the problem
+        if self.job:
+            return self.job
+        if self.step == 0 and not self.seen_list and not self.list_error:
+            return "list"
+        if self.streamer:
+            if self.stopping:
+                return "stop"
+            if not self.receiving() and not self.streamer.status.no_dongle:
+                return "connect"
+        return ""
+
+    def _show_activity(self) -> None:
+        what, now = self._busy_with(), time.monotonic()
+        if what != self.busy[0]:
+            self.busy = (what, now)
+            self.bar.stop()
+            self.bar.pack_forget()
+            self.elapsed.pack_forget()
+            if what:
+                self.bar.pack(side="left")
+                self.elapsed.pack(side="left", padx=10)
+                self.bar.config(mode="indeterminate", value=0)
+                if what != "scan":
+                    self.bar.start(15)
+        if not what:
+            return
+        seconds = now - self.busy[1]
+        self.elapsed.config(text=f"{int(seconds)} s")
+        if what == "scan":                     # known length: real progress, then keep moving
+            if seconds < SCAN_S:
+                self.bar.config(mode="determinate", maximum=100, value=100 * seconds / SCAN_S)
+            elif str(self.bar["mode"]) == "determinate":
+                self.bar.config(mode="indeterminate", value=0)
+                self.bar.start(15)
 
     def dongle_ready(self) -> bool:
         return bool(self.dongle and self.dongle.state is DongleState.READY
@@ -229,8 +289,10 @@ class App:
         if not self.streamer:
             return ("Ready to stream", f"Strap {sid}. Press Start streaming. To change the dongle "
                     "or the strap, press Back.", GREY)
+        if self.stopping:
+            return "Stopping...", "", GREY
         s = self.streamer.status
-        if s.state is State.STREAMING and self.streamer.recent_ecg() and s.seconds_since_data is not None:
+        if self.receiving():
             return (f"Receiving from strap {sid} through USB dongle",
                     f"LSL stream '{self.streamer.stream_name}' is live. Record it with LabRecorder.",
                     GREEN)
@@ -252,7 +314,9 @@ class App:
         if self.step == 0:
             head, detail, colour, button = self._dongle_text()
         elif self.step == 1:
-            if not ready:
+            if not ready and self.job == "check" and not self.check_error:
+                head, detail, colour = "Checking the dongle...", "", GREY
+            elif not ready:
                 head, detail, colour = ("The dongle is not available",
                                         "Press Back to see what is wrong.", RED)
             elif self.job == "scan":
@@ -270,6 +334,7 @@ class App:
                     ("The dongle is not available", "Press Back twice to see what is wrong.", RED))
         self.head.config(text=head, fg=colour)
         self.detail.config(text=detail)
+        self._show_activity()
 
         self._visible(self.setup_btn, bool(button))
         self.setup_btn.config(text=button or "Set up this dongle", state=_on(idle))
@@ -288,7 +353,11 @@ class App:
         can_next = (self.step == 0 and ready) or (self.step == 1 and ready and self.strap)
         self.next_btn.config(state=_on(bool(can_next) and idle))
         self.start_btn.config(state=_on(not streaming and idle and ready))
-        self.stop_btn.config(state=_on(streaming and self.streamer.status.state != State.STOPPING))
+        self.stop_btn.config(state=_on(streaming and not self.stopping))
+        self.baseline_btn.config(text="Stop baseline" if self.baseline else "Start baseline",
+                                 state=_on(self.baseline or (self.receiving() and not self.stopping)))
+        self.baseline_lbl.config(text=self._baseline_line(self.baseline.times())
+                                 if self.baseline else self.baseline_text)
         self.name_entry.config(state=_on(not streaming))
         if self.step == 2:
             self._draw()
@@ -318,8 +387,8 @@ class App:
         hr = f"{s.heart_rate} bpm" if live and s.heart_rate else "-"
         bat = f"{s.battery}%" if s.battery is not None else "-"
         rate = f"{s.samples_per_s:.0f}" if live else "0"
-        self.numbers.config(text=f"Heart rate: {hr}     Battery: {bat}     Samples/s: {rate}     "
-                                 f"Reconnects: {s.reconnects}     Lost samples: {s.lost_samples}")
+        self.numbers.config(text=f"HR: {hr}   Battery: {bat}   Samples/s: {rate}   "
+                       f"Reconnects: {s.reconnects}   Lost samples: {s.lost_samples}")
 
     # ------------------------------------------------------- background work
     def _watch(self) -> None:
@@ -362,7 +431,8 @@ class App:
         except queue.Empty:
             pass
         if self.streamer and not self.streamer.is_running():
-            self.streamer = None
+            self._finish_baseline()
+            self.streamer, self.stopping = None, False
         if self.closing and not self.streamer:
             self.root.destroy()
             return
@@ -372,8 +442,10 @@ class App:
 
     def _on_dongles(self, present: list[Dongle]) -> None:
         self.list_error, self.seen_list = "", True
-        before = self.dongle
+        before, unconfirmed = self.dongle, list(self.tracker.unconfirmed)
         self.dongle = self.tracker.update(present)
+        if self.tracker.unconfirmed != unconfirmed:
+            log.info("Not confirmed as a dongle: %s", self.tracker.unconfirmed or "none")
         # Unplugged and plugged back in: check it again (but not under a running stream).
         keys = {d.key for d in present if d.state is DongleState.READY}
         if self.checked not in keys:
@@ -385,8 +457,7 @@ class App:
         if self.dongle != before:
             if not before or not self.dongle or before.key != self.dongle.key:
                 self.setup_note = ""
-            log.info("Dongle: %s", f"{self.dongle.label()} - {self.dongle.state.value}"
-                     if self.dongle else "none")
+            log.info("Dongle: %s", self.dongle or "none")
 
     def _maybe_check(self) -> None:
         """Really open a dongle once before calling it ready."""
@@ -462,6 +533,7 @@ class App:
     def scan(self) -> None:
         if self.job or not self.dongle_ready():
             return
+        self._keep_typed_name()
         d, self.straps, self.strap = self.dongle, [], None
         self._clear_straps()
         self._run("scan", lambda: scan_for_straps(d.adapter_id,
@@ -489,37 +561,95 @@ class App:
                             command=self._choose_strap).pack(anchor="w", pady=3)
 
     def _choose_strap(self) -> None:
+        self._keep_typed_name()
         self.strap = next((s for s in self.straps if s.address == self.strap_var.get()), None)
+        if self.strap:
+            self.name_var.set(self.custom_name or default_stream_name(self.strap.name))
         self.refresh()
 
     def start(self) -> None:
         if self.streamer or self.job or not self.dongle_ready() or not self.strap:
             return
+        self._keep_typed_name()
         self._save_settings()
+        name = self.custom_name or default_stream_name(self.strap.name)
+        self.name_var.set(name)
         self.streamer = PolarStreamer(self.dongle.adapter_id, self.strap.address,
-                                      self.settings["stream_name"],
-                                      backend_factory=self._backend_factory)
+                                      name, backend_factory=self._backend_factory)
         self.streamer.start()
         self.refresh()
 
     def stop(self) -> None:
         if self.streamer:
+            self._finish_baseline()
+            self.stopping = True
             self.streamer.stop()
+            self.refresh()
 
-    def copy_report(self) -> None:
-        lines = [f"{APP_NAME} report, {time.strftime('%Y-%m-%d %H:%M')}",
-                 f"{platform.platform()}, Python {platform.python_version()}",
-                 f"Screen {self.step + 1}: {self.head.cget('text')} | {self.detail.cget('text')}",
-                 f"Dongle: {self.dongle}", f"Not confirmed: {self.tracker.unconfirmed}",
-                 "", *self.report.lines]
-        self.root.clipboard_clear()
-        self.root.clipboard_append("\n".join(lines))
-        messagebox.showinfo("Copy report", "Copied. Paste it into an email or a message.")
+    # ------------------------------------------------------------- Logs menu
+    def open_today(self) -> None:
+        log.info("Log opened from the menu.")      # also makes sure today's file exists
+        self._open(day_file(self.log_folder))
+
+    def open_folder(self) -> None:
+        self._open(self.log_folder)
+
+    def _open(self, path: Path) -> None:
+        try:
+            open_path(path)
+        except OSError as e:
+            log.warning("Could not open %s: %s", path, e)
+            messagebox.showerror("Logs", f"Could not open {path}\n\n{e}")
+
+    def change_folder(self) -> None:
+        chosen = filedialog.askdirectory(parent=self.root, title="Folder for new logs",
+                                         initialdir=str(self.log_folder))
+        if not chosen or Path(chosen) == self.log_folder:
+            return
+        before = self.log_folder
+        settings.save(log_folder=Path(chosen).as_posix())
+        logfile = setup_logging(debug=False)
+        if logfile is None or logfile.parent != Path(chosen):
+            settings.save(log_folder=before.as_posix())
+            setup_logging(debug=False)
+            messagebox.showerror("Logs", f"The app cannot write in {chosen}\n\nLogs stay in {before}")
+            return
+        self.log_folder = logfile.parent
+        log.info("Logs folder changed from %s to %s", before, self.log_folder)
+
+    # -------------------------------------------------------------- baseline
+    def toggle_baseline(self) -> None:
+        if self.baseline:
+            self._finish_baseline()
+        elif self.receiving():
+            self.baseline = self.streamer.baseline = baseline.Baseline()
+            log.info("Baseline started.")
+        self.refresh()
+
+    def _finish_baseline(self) -> None:
+        """Also called when streaming ends, so a baseline is never lost."""
+        if not self.baseline:
+            return
+        b, self.baseline = self.baseline, None
+        self.streamer.baseline = None
+        t = b.finish()
+        path = baseline.save(self.log_folder, b.started_at, strap_id(self.strap.name),
+                             self.streamer.stream_name, t)
+        self.baseline_text = (f"{self._baseline_line(t)}\n"
+                              + (f"Finished. Saved in {path.name}" if path else
+                                 "Finished, but it could not be saved. Write these numbers down."))
+
+    @staticmethod
+    def _baseline_line(t: baseline.Times) -> str:
+        c = baseline.clock_text
+        total, connected = int(t.total + 0.5), int(t.connected + 0.5)     # so the parts add up
+        return (f"Total {c(total)}     Dropouts {t.dropouts}\n"
+                f"Connected {c(connected)}     Disconnected {c(total - connected)}")
 
     def on_close(self) -> None:
         self.closing = True
         if self.streamer:
-            self.streamer.stop()
+            self.stop()
             self.root.after(8000, self.root.destroy)   # never hang on exit
 
 

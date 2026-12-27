@@ -3,7 +3,7 @@ Command-line version.
 
   python Polar2LSL.py --list-adapters
   python Polar2LSL.py --adapter usb:0a12:0001 --scan
-  python Polar2LSL.py --adapter usb:0a12:0001 -a C9:09:F1:4C:AA:4D -s PolarBand
+  python Polar2LSL.py --adapter usb:0a12:0001 -a C9:09:F1:4C:AA:4D -s MyStream
   python Polar2LSL.py --adapter usb:0a12:0001           (connects to the nearest H10)
 
 Stop with Ctrl+C.
@@ -17,7 +17,7 @@ import time
 
 from .backends import SYSTEM, list_adapters
 from .logs import setup_logging
-from .streamer import PolarStreamer, State, explain, scan_for_straps
+from .streamer import PolarStreamer, State, default_stream_name, explain, scan_for_straps
 
 log = logging.getLogger("polar2lsl")
 
@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
                         "or 'system' for the computer's own Bluetooth (never used unless asked for)")
     p.add_argument("--scan", action="store_true", help="look for Polar straps and exit")
     p.add_argument("-a", "--address", help="strap address (from --scan); default: nearest Polar H10")
-    p.add_argument("-s", "--stream-name", default="PolarBand", help="LSL stream name")
+    p.add_argument("-s", "--stream-name", help="LSL stream name (default: PolarH10_<strap ID>)")
     p.add_argument("--debug", action="store_true", help="diagnostic mode: print every step in detail")
     args = p.parse_args(argv)
 
@@ -68,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         h10 = [d for d in found if "h10" in d.name.lower()] or found
         args.address = h10[0].address
+        args.stream_name = args.stream_name or default_stream_name(h10[0].name)
         log.info("Using %s", h10[0].label())
 
     last = {"state": None, "msg": None}
@@ -77,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
             last.update(state=s.state, msg=s.message)
             print(f"[{s.state.value}] {s.message}", flush=True)
 
-    streamer = PolarStreamer(args.adapter, args.address, args.stream_name, on_status=on_status)
+    streamer = PolarStreamer(args.adapter, args.address, args.stream_name or "PolarH10", on_status=on_status)
     streamer.start()
     try:
         while streamer.is_running():

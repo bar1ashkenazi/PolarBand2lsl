@@ -22,9 +22,9 @@ tests`), because they need Windows and a real dongle.
 - **Start here, the original failure:** a dongle that was already set up was not recognised later,
   and the cause was never confirmed. Use the Mercusys dongle already on WinUSB: start the new app
   cold, then after a re-plug, then after a restart. Each time expect "Dongle ready". If not, keep
-  the *Copy report* text: it shows whether Windows undid the driver or the dongle failed to open.
+  that day's log file: it shows whether Windows undid the driver or the dongle failed to open.
 - Before any setup, with no dongle: the app must not offer to set up the built-in Bluetooth. Check
-  "Not confirmed" and "Dongle" in *Copy report*.
+  "Not confirmed as a dongle" and "Dongle" in the log.
 - New dongle: plug in > Set up > approve > Dongle ready. Declining approval changes nothing.
 - Scan, choose the strap, stream: about 130 samples/s. Back is disabled until Stop.
 - **The returning user:** close the app, unplug, restart Windows, plug in (also into another

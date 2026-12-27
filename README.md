@@ -15,9 +15,10 @@ What's new:
   sending data for 5 seconds, the app says so and keeps reconnecting until you press Stop.
   The LSL stream stays open the whole time, so a running LabRecorder recording just
   continues (with a gap where data was missing).
-- **Clear messages** on screen, and a *Copy report* button for troubleshooting.
+- **Clear messages** on screen, and a daily log file for troubleshooting.
 - **Accurate timestamps**: each sample is timestamped from the strap's own clock,
   not from when Bluetooth happened to deliver it.
+- **Baseline timer**: total, connected and disconnected time, and the number of dropouts.
 - Live ECG, heart rate, battery, samples/s, reconnect count.
 
 ## Using the app (Windows)
@@ -31,7 +32,11 @@ What's new:
 2. **Strap.** Wear the strap with moist electrodes, press **Scan** and choose the ID that is
    printed on the strap.
 3. **Stream.** Press **Start streaming**. You cannot go back while streaming; press **Stop**
-   first to change the dongle or the strap.
+   first to change the dongle or the strap. The LSL stream is named after the strap
+   (`PolarH10_ABCD1234`), so LabRecorder's list shows which one it is; you can type another name.
+4. **Baseline** (optional). Press **Start baseline** while ECG is arriving, and **Stop baseline**
+   at the end. *Connected* means ECG was really arriving; a silence of more than 2 seconds counts as
+   disconnected, from the last data received. It is independent of LabRecorder.
 
 **Next time**, the app asks Windows whether the dongle is still set up, and if so goes straight
 to *Dongle ready*. If Windows has undone the setup, the app says so and the same button repairs
@@ -70,7 +75,7 @@ and Linux no dongle setup is needed (on Linux you may need a udev rule or `sudo`
 ```
 python Polar2LSL.py --list-adapters
 python Polar2LSL.py --adapter usb:0a12:0001 --scan
-python Polar2LSL.py --adapter usb:0a12:0001 -a C9:09:F1:4C:AA:4D -s PolarBand
+python Polar2LSL.py --adapter usb:0a12:0001 -a C9:09:F1:4C:AA:4D -s MyStream
 python Polar2LSL.py --adapter usb:0a12:0001 --debug       (diagnostic mode)
 ```
 Without `--adapter` it uses the dongle that is plugged in, and without `-a` the nearest H10.
@@ -78,15 +83,19 @@ Stop with Ctrl+C.
 
 ## Logs and settings
 
-Logs: `%USERPROFILE%\Polar2LSL\logs\` 
-The app remembers the stream name and which dongle models it has set up.
+Logs: `%USERPROFILE%\Polar2LSL\logs\`, one small file per day, never deleted. Every baseline adds a
+line to `baselines.csv` in the same folder.
+
+The **Logs** menu opens today's log or the folder, and changes the folder. Files already saved stay
+where they are. If the chosen folder is missing or cannot be used later, the app falls back to the one above.
+The app also remembers the stream name (if you changed it) and which dongle models it has set up.
 
 ## Troubleshooting
 
 | Message | What to do |
 |---|---|
 | *Dongle needs setup* | Press the button. If it keeps failing, IT may block new drivers. |
-| *Dongle not supported* | Try another dongle, and send us the text from *Copy report*. |
+| *Dongle not supported* | Try another dongle, and send us that day's log file. |
 | *Strap not found / did not answer* | Wear the strap with moist electrodes; disconnect it from phones and other apps (the H10 allows only 2 connections). |
 | *The dongle did not respond when switched on* | Unplug and re-plug the dongle. If it keeps happening, try another dongle. |
 | *The strap refused to start ECG: device in charger* | Take the H10 off the charger. |

@@ -97,8 +97,9 @@ class Lab:
 @pytest.fixture
 def app_factory(tmp_path, monkeypatch):
     tk = pytest.importorskip("tkinter")
-    from polar2lsl import gui
-    monkeypatch.setattr(gui, "SETTINGS", tmp_path / "settings.json")
+    from polar2lsl import gui, settings
+    monkeypatch.setattr(settings, "SETTINGS", tmp_path / "settings.json")
+    monkeypatch.setattr(settings, "DEFAULT_LOG_FOLDER", tmp_path / "logs")
     monkeypatch.setattr(gui, "setup_logging", lambda **k: None)
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda *a, **k: True)
     monkeypatch.setattr(gui, "WATCH_EVERY_S", 0.1)
@@ -190,12 +191,13 @@ def test_first_time_then_a_week_later(app_factory):
     until(app, shows(app, "Dongle restored"), what="restored")
 
 
-def test_scan_stream_locked_unplug_and_stop(app_factory):
+def test_scan_stream_locked_unplug_and_stop(app_factory, tmp_path):
     lab = Lab(READY)
     app = app_factory(lab)
     until(app, shows(app, "Dongle ready"))
     app.next_btn.invoke()
     app.scan_btn.invoke()
+    assert app.bar.winfo_manager(), "something moves while scanning"
     until(app, shows(app, "Which strap?"), 25, "scan")
     assert not on(app.next_btn), "the strap must be chosen by the user"
     app.strap_frame.winfo_children()[0].invoke()
@@ -203,10 +205,14 @@ def test_scan_stream_locked_unplug_and_stop(app_factory):
     app.next_btn.invoke()
     app.start_world = True
     app.start_btn.invoke()
-    assert "Receiving" not in app.head.cget("text")
+    assert "Receiving" not in app.head.cget("text") and not on(app.baseline_btn)
+    assert app.bar.winfo_manager() and app.streamer.stream_name == "PolarH10_ABCD1234"
     until(app, shows(app, "Receiving from strap ABCD1234 through USB dongle"), 25, "stream")
     assert not on(app.back_btn) and not on(app.next_btn) and not on(app.start_btn)
     assert app.canvas.find_all(), "ECG is drawn"
+    assert not app.bar.winfo_manager(), "nothing moves once ECG arrives"
+    app.baseline_btn.invoke()
+    assert app.baseline_btn["text"] == "Stop baseline"
 
     lab.present = []
     lab.world.unplug()
@@ -215,8 +221,14 @@ def test_scan_stream_locked_unplug_and_stop(app_factory):
     lab.world.plug_in()
     lab.present = [READY]
     until(app, shows(app, "Receiving"), 25, "plugged back in")
+    t = app.baseline.times()
+    assert t.dropouts == 1 and t.disconnected > 0.5 and t.connected > 0
 
-    app.stop_btn.invoke()
+    app.stop_btn.invoke()          # also finishes and saves the baseline
+    assert shows(app, "Stopping")() and app.bar.winfo_manager()
+    assert "Saved in baselines.csv" in app.baseline_lbl.cget("text")
+    rows = (tmp_path / "logs" / "baselines.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert len(rows) == 2 and "ABCD1234,PolarH10_ABCD1234" in rows[1] and rows[1].endswith(",1")
     until(app, lambda: not app.streaming(), 12, "stop")
     until(app, lambda: on(app.back_btn), what="back allowed after stop")
     app.back_btn.invoke()

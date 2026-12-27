@@ -23,6 +23,7 @@ from typing import Callable
 from . import protocol as P
 from .backends import (AdapterError, Backend, Connection, FoundDevice, NoDongleError,
                        make_backend)
+from .baseline import Baseline
 
 log = logging.getLogger("polar2lsl")
 
@@ -110,6 +111,12 @@ def explain(e: BaseException) -> str:
     return f"{name}: {text}"
 
 
+def default_stream_name(strap_name: str) -> str:
+    """'Polar H10 ABCD1234' -> 'PolarH10_ABCD1234', so LabRecorder's list shows which strap it is."""
+    *model, sid = strap_name.split() or ["PolarH10"]
+    return f"{''.join(model)}_{sid}" if model else sid
+
+
 def make_outlet(stream_name: str, source_id: str):
     from pylsl import StreamInfo, StreamOutlet
 
@@ -129,7 +136,7 @@ class PolarStreamer:
         self,
         adapter_id: str,
         address: str,
-        stream_name: str = "PolarBand",
+        stream_name: str = "PolarH10",
         on_status: Callable[[Status], None] | None = None,
         backend_factory: Callable[[str], Backend] | None = None,
         outlet=None,
@@ -144,6 +151,7 @@ class PolarStreamer:
         self.watchdog_s = watchdog_s
 
         self.status = Status()
+        self.baseline: Baseline | None = None      # set by the window while one is running
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop: asyncio.Event | None = None
@@ -229,7 +237,8 @@ class PolarStreamer:
             streamed = no_dongle = False
             backend: Backend | None = None
             try:
-                log.info("Connecting to %s via %s%s", self.address, self.adapter_id, attempt_msg)
+                if not self.status.no_dongle:      # retried every second: do not fill the log
+                    log.info("Connecting to %s via %s%s", self.address, self.adapter_id, attempt_msg)
                 backend = self._backend_factory(self.adapter_id)
                 await self._until_stopped(backend.open(), STEP_TIMEOUT_S + 10)
                 self._set(no_dongle=False)
@@ -324,6 +333,8 @@ class PolarStreamer:
         """Start ECG and pump data until disconnect/stop/watchdog. Returns True if data flowed."""
         self._ts.reset()
         self._stats.new_session()
+        if b := self.baseline:         # the window may clear it at any moment
+            b.on_reconnect()
         log.info("Connected.")
         self._set(message="Connected. Starting ECG...")
 
@@ -416,6 +427,8 @@ class PolarStreamer:
             self._outlet.push_sample([float(value)], ts)
         self._trace.extend(frame.samples)
         self._stats.add(len(frame.samples))
+        if b := self.baseline:
+            b.on_data(len(frame.samples) / P.ECG_SAMPLING_FREQ)
 
 
 def check_dongle(adapter_id: str, backend: Backend | None = None) -> None:
