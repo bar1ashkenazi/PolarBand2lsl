@@ -61,7 +61,7 @@ class App:
 
         self.q: queue.Queue = queue.Queue()
         self.settings = settings.load()
-        # Before 2.0's strap-based names every stream was saved as "PolarBand".
+        # Before 2.1's strap-based names every stream was saved as "PolarBand".
         old_default = "log_folder" not in self.settings and self.settings.get("stream_name") == "PolarBand"
         self.custom_name = "" if old_default else str(self.settings.get("stream_name") or "")
         logfile = setup_logging(debug=False)

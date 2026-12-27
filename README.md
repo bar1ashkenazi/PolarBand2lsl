@@ -1,4 +1,4 @@
-# Polar Live 2.0 (PolarBand2lsl)
+# Polar Live 2.1 (PolarBand2lsl)
 
 Stream raw ECG (130 Hz) from a **Polar H10** chest strap to a
 [Lab Streaming Layer](https://github.com/sccn/labstreaminglayer) stream, so
@@ -23,7 +23,7 @@ What's new:
 
 ## Using the app (Windows)
 
-`PolarLive-2.0.exe` contains everything. There is nothing to install and no file to load.
+`PolarLive-2.1.exe` contains everything. There is nothing to install and no file to load.
 
 1. **Dongle.** Start the app and plug in the dongle. It shows *Dongle ready*, or
    *Dongle needs setup*: then press **Set up this dongle** and choose Yes when Windows asks
