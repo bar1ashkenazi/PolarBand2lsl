@@ -110,10 +110,29 @@ python -m pytest tests -v
 The tests run the full program against a simulated H10 and a simulated dongle,
 including forced disconnects and silent periods.
 
+## Code layout
+
+| Path | What it is |
+|---|---|
+| `PolarGUI.py`, `Polar2LSL.py` | Start the window / the command-line version |
+| `polar2lsl/gui.py`, `cli.py` | The window and the command line |
+| `polar2lsl/streamer.py` | Connects, reconnects and sends ECG to LSL |
+| `polar2lsl/protocol.py` | Decodes the strap's data and timestamps |
+| `polar2lsl/dongles.py`, `dongle_setup.py` | Finds dongles; sets up and restores them on Windows |
+| `polar2lsl/backends/` | Bluetooth through the USB dongle, or the system's own |
+| `polar2lsl/baseline.py`, `logs.py`, `settings.py` | Baseline timer, log files, saved settings |
+| `tests/` | Tests with a simulated strap and dongle |
+| `tools/`, `build_exe.bat`, `PolarGUI.spec`, `.github/` | Building the Windows app |
+| `lsl_api.cfg` | LSL network settings, for running from source |
+| `analysis/` | MATLAB scripts and example recordings |
+
+Design notes, known limits and a manual test checklist are in [docs/design.md](docs/design.md).
+
 ## Analysis scripts
 
-`getIBI.m` / `PolarIBI.m` (MATLAB) detect R-peaks and inter-beat intervals in
-recorded `.xdf` files; `data.xdf` / `longerdata.xdf` are example recordings.
+In [`analysis/`](analysis): `getIBI.m` / `PolarIBI.m` (MATLAB) detect R-peaks and inter-beat
+intervals in recorded `.xdf` files; `data.xdf` / `longerdata.xdf` are example recordings. Run them
+from inside that folder.
 Based on the [MATLAB R-wave detection example](https://nl.mathworks.com/help/wavelet/ug/r-wave-detection-in-the-ecg.html)
 and the IBI interpolation by A.R. van Roon (CARSPAN). They need
 [xdf-Matlab](https://github.com/xdf-modules/xdf-Matlab) and the Signal Processing Toolbox.
